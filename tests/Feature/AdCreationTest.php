@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Ad;
 use App\Models\Category;
 use App\Models\CategoryField;
 use App\Models\CategoryFieldOption;
@@ -105,6 +106,66 @@ class AdCreationTest extends TestCase
     }
 
     /**
+     * Check that an owner can read, update, and delete their own ad.
+     */
+    public function test_owner_can_manage_their_ad(): void
+    {
+        $user = User::factory()->create();
+        $category = $this->createCarCategory();
+        $ad = $this->createAd($user, $category);
+        Sanctum::actingAs($user);
+
+        $this->getJson("/api/v1/ads/{$ad->id}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $ad->id);
+
+        $data = $this->validAdData($category->id);
+        $data['title'] = 'Updated Honda Accord';
+
+        $this->putJson("/api/v1/ads/{$ad->id}", $data)
+            ->assertOk()
+            ->assertJsonPath('data.title', 'Updated Honda Accord')
+            ->assertJsonCount(3, 'data.field_values');
+
+        $this->deleteJson("/api/v1/ads/{$ad->id}")
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseMissing('ads', ['id' => $ad->id]);
+    }
+
+    /**
+     * Check that one user cannot manage another user's ad.
+     */
+    public function test_user_cannot_manage_another_users_ad(): void
+    {
+        $owner = User::factory()->create();
+        $otherUser = User::factory()->create();
+        $category = $this->createCarCategory();
+        $ad = $this->createAd($owner, $category);
+        Sanctum::actingAs($otherUser);
+
+        $this->getJson("/api/v1/ads/{$ad->id}")->assertForbidden();
+        $this->deleteJson("/api/v1/ads/{$ad->id}")->assertForbidden();
+    }
+
+    /**
+     * Check that an admin can see every ad in the list.
+     */
+    public function test_admin_can_see_all_ads(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $category = $this->createCarCategory();
+        $this->createAd(User::factory()->create(), $category);
+        $this->createAd(User::factory()->create(), $category);
+        Sanctum::actingAs($admin);
+
+        $this->getJson('/api/v1/ads')
+            ->assertOk()
+            ->assertJsonCount(2, 'data.data');
+    }
+
+    /**
      * Create a small category with fields that behave like the synced OLX data.
      */
     private function createCarCategory(): Category
@@ -170,5 +231,19 @@ class AdCreationTest extends TestCase
                 'mileage' => 50000,
             ],
         ];
+    }
+
+    /**
+     * Create a normal ad for tests that do not need dynamic values yet.
+     */
+    private function createAd(User $user, Category $category): Ad
+    {
+        return Ad::create([
+            'user_id' => $user->id,
+            'category_id' => $category->id,
+            'title' => 'Test ad',
+            'description' => 'A simple ad used by a test.',
+            'price' => 100,
+        ]);
     }
 }
