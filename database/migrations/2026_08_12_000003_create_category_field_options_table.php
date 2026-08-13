@@ -12,6 +12,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('category_field_id')->constrained()->cascadeOnDelete();
             $table->string('external_value');
+            $table->string('parent_external_value')->nullable();
             $table->string('label');
             $table->unsignedInteger('sort_order')->default(0);
             $table->json('metadata')->nullable();
@@ -19,6 +20,7 @@ return new class extends Migration
 
             $table->unique(['category_field_id', 'external_value']);
             $table->index(['category_field_id', 'sort_order']);
+            $table->index(['category_field_id', 'parent_external_value'], 'category_field_option_parent_index');
         });
     }
 

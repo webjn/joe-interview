@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['category_field_id', 'external_value', 'label', 'sort_order', 'metadata'])]
+#[Fillable(['category_field_id', 'external_value', 'parent_external_value', 'label', 'sort_order', 'metadata'])]
 class CategoryFieldOption extends Model
 {
     use HasFactory;

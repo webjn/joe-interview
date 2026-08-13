@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['category_id', 'external_id', 'name', 'type', 'is_required', 'section', 'metadata'])]
+#[Fillable(['category_id', 'external_id', 'attribute', 'name', 'type', 'is_required', 'section', 'metadata'])]
 class CategoryField extends Model
 {
     use HasFactory;
