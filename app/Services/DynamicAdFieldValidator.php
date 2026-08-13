@@ -35,7 +35,7 @@ class DynamicAdFieldValidator
                 continue;
             }
 
-            $this->checkFieldValue($field, $value, $errors);
+            $this->checkFieldValue($field, $value, $submittedFields, $errors);
         }
 
         if ($errors !== []) {
@@ -60,10 +60,10 @@ class DynamicAdFieldValidator
     /**
      * Check one field value using the type and options saved from OLX.
      */
-    private function checkFieldValue(CategoryField $field, mixed $value, array &$errors): void
+    private function checkFieldValue(CategoryField $field, mixed $value, array $submittedFields, array &$errors): void
     {
         match ($field->type) {
-            'enum' => $this->checkChoiceValue($field, $value, $errors),
+            'enum' => $this->checkChoiceValue($field, $value, $submittedFields, $errors),
             'integer' => $this->checkIntegerValue($field, $value, $errors),
             'boolean' => $this->checkBooleanValue($field, $value, $errors),
             default => $this->checkStringValue($field, $value, $errors),
@@ -73,7 +73,7 @@ class DynamicAdFieldValidator
     /**
      * Check that a selected choice exists for this field.
      */
-    private function checkChoiceValue(CategoryField $field, mixed $value, array &$errors): void
+    private function checkChoiceValue(CategoryField $field, mixed $value, array $submittedFields, array &$errors): void
     {
         $key = "fields.{$field->attribute}";
         $filterType = $field->metadata['filterType'] ?? 'single_choice';
@@ -97,8 +97,44 @@ class DynamicAdFieldValidator
         foreach ($values as $selectedValue) {
             if (! in_array((string) $selectedValue, $allowedValues, true)) {
                 $errors[$key][] = "The selected {$field->name} value is not allowed.";
+
+                continue;
+            }
+
+            $option = $field->options->first(
+                fn ($option): bool => $option->external_value === (string) $selectedValue,
+            );
+
+            $this->checkParentChoice($field, $option?->parent_external_value, $submittedFields, $errors);
+        }
+    }
+
+    /**
+     * Check that a child choice is sent with the parent choice it belongs to.
+     */
+    private function checkParentChoice(CategoryField $field, ?string $parentValue, array $submittedFields, array &$errors): void
+    {
+        if ($parentValue === null || $this->hasSubmittedValue($submittedFields, $parentValue)) {
+            return;
+        }
+
+        $errors["fields.{$field->attribute}"][] = "The selected {$field->name} value does not belong to the selected parent choice.";
+    }
+
+    /**
+     * Look through all submitted fields to find a selected parent value.
+     */
+    private function hasSubmittedValue(array $submittedFields, string $expectedValue): bool
+    {
+        foreach ($submittedFields as $value) {
+            foreach (is_array($value) ? $value : [$value] as $selectedValue) {
+                if ((string) $selectedValue === $expectedValue) {
+                    return true;
+                }
             }
         }
+
+        return false;
     }
 
     /**

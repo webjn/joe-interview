@@ -106,6 +106,29 @@ class AdCreationTest extends TestCase
     }
 
     /**
+     * Check that a child choice must be sent with its matching parent choice.
+     */
+    public function test_child_choice_must_belong_to_the_selected_parent_choice(): void
+    {
+        $user = User::factory()->create();
+        $category = $this->createCarCategory();
+        $this->addMakeAndModelFields($category);
+        Sanctum::actingAs($user);
+
+        $data = $this->validAdData($category->id);
+        $data['fields']['make'] = 'honda';
+        $data['fields']['model'] = 'accord';
+
+        $this->postJson('/api/v1/ads', $data)->assertCreated();
+
+        $data['fields']['make'] = 'toyota';
+
+        $this->postJson('/api/v1/ads', $data)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('fields.model');
+    }
+
+    /**
      * Check that an owner can read, update, and delete their own ad.
      */
     public function test_owner_can_manage_their_ad(): void
@@ -231,6 +254,56 @@ class AdCreationTest extends TestCase
                 'mileage' => 50000,
             ],
         ];
+    }
+
+    /**
+     * Add a brand field and a model field whose option depends on the brand.
+     */
+    private function addMakeAndModelFields(Category $category): void
+    {
+        $make = CategoryField::create([
+            'category_id' => $category->id,
+            'external_id' => '280',
+            'attribute' => 'make',
+            'name' => 'Brand',
+            'type' => 'enum',
+            'is_required' => true,
+            'metadata' => ['state' => 'active', 'filterType' => 'single_choice'],
+        ]);
+
+        CategoryFieldOption::insert([
+            [
+                'category_field_id' => $make->id,
+                'external_value' => 'honda',
+                'label' => 'Honda',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'category_field_id' => $make->id,
+                'external_value' => 'toyota',
+                'label' => 'Toyota',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
+        $model = CategoryField::create([
+            'category_id' => $category->id,
+            'external_id' => '281',
+            'attribute' => 'model',
+            'name' => 'Model',
+            'type' => 'enum',
+            'is_required' => true,
+            'metadata' => ['state' => 'active', 'filterType' => 'single_choice'],
+        ]);
+
+        CategoryFieldOption::create([
+            'category_field_id' => $model->id,
+            'external_value' => 'accord',
+            'parent_external_value' => 'honda',
+            'label' => 'Accord',
+        ]);
     }
 
     /**
