@@ -12,6 +12,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('category_id')->constrained()->cascadeOnDelete();
             $table->string('external_id');
+            $table->string('attribute');
             $table->string('name');
             $table->string('type');
             $table->boolean('is_required')->default(false);
@@ -20,6 +21,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['category_id', 'external_id']);
+            $table->unique(['category_id', 'attribute']);
             $table->index(['category_id', 'type']);
         });
     }
