@@ -48,4 +48,16 @@ class ModelRelationshipsTest extends TestCase
         $this->assertInstanceOf(HasMany::class, $ad->fieldValues());
         $this->assertInstanceOf(HasMany::class, $user->ads());
     }
+
+    /**
+     * Check the helper method for user and admin roles.
+     */
+    public function test_user_role_helpers(): void
+    {
+        $user = new User(['role' => 'user']);
+        $admin = new User(['role' => 'admin']);
+
+        $this->assertFalse($user->isAdmin());
+        $this->assertTrue($admin->isAdmin());
+    }
 }
