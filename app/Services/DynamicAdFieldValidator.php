@@ -140,6 +140,7 @@ class DynamicAdFieldValidator
     /**
      * Check an integer and the optional minimum and maximum sent by OLX.
      */
+
     private function checkIntegerValue(CategoryField $field, mixed $value, array &$errors): void
     {
         $key = "fields.{$field->attribute}";
