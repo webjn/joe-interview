@@ -1,0 +1,127 @@
+{
+  "info": {
+    "_postman_id": "536e8542-0dd6-4317-a89b-06c24884b973",
+    "name": "Classified Ads API",
+    "description": "Import this collection, send Register or Login, then protected requests use the saved Bearer token automatically.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000/api/v1"
+    },
+    {
+      "key": "access_token",
+      "value": ""
+    },
+    {
+      "key": "category_id",
+      "value": "1"
+    },
+    {
+      "key": "ad_id",
+      "value": "1"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Jane Doe\",\n  \"email\": \"jane@example.com\",\n  \"password\": \"password123\",\n  \"password_confirmation\": \"password123\"\n}"
+            },
+            "url": "{{base_url}}/auth/register"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "if (pm.response.code === 201) {",
+                "    pm.collectionVariables.set('access_token', pm.response.json().data.token);",
+                "}"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"jane@example.com\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": "{{base_url}}/auth/login"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "if (pm.response.code === 200) {",
+                "    pm.collectionVariables.set('access_token', pm.response.json().data.token);",
+                "}"
+              ]
+            }
+          }]
+        },
+        { "name": "Current User", "request": { "method": "GET", "url": "{{base_url}}/auth/me" } },
+        { "name": "Logout", "request": { "method": "POST", "url": "{{base_url}}/auth/logout" } }
+      ]
+    },
+    {
+      "name": "Categories",
+      "item": [
+        { "name": "List Categories", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/categories" } },
+        { "name": "Category Fields", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/categories/{{category_id}}/fields" } }
+      ]
+    },
+    {
+      "name": "Ads",
+      "item": [
+        { "name": "List Ads", "request": { "method": "GET", "url": "{{base_url}}/ads" } },
+        {
+          "name": "Create Ad",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"category_id\": {{category_id}},\n  \"title\": \"Honda Accord 2020\",\n  \"description\": \"Clean car in good condition.\",\n  \"price\": 12000,\n  \"fields\": {\n    \"make\": \"26\",\n    \"model\": \"17\",\n    \"year\": 2020\n  }\n}" },
+            "url": "{{base_url}}/ads"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) {", "    pm.collectionVariables.set('ad_id', pm.response.json().data.id);", "}"] } }]
+        },
+        { "name": "Show Ad", "request": { "method": "GET", "url": "{{base_url}}/ads/{{ad_id}}" } },
+        {
+          "name": "Update Ad",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"Updated Honda Accord 2020\",\n  \"description\": \"Clean car in very good condition.\",\n  \"price\": 12500,\n  \"fields\": {\n    \"make\": \"26\",\n    \"model\": \"17\",\n    \"year\": 2020\n  }\n}" },
+            "url": "{{base_url}}/ads/{{ad_id}}"
+          }
+        },
+        { "name": "Delete Ad", "request": { "method": "DELETE", "url": "{{base_url}}/ads/{{ad_id}}" } }
+      ]
+    }
+  ]
+}

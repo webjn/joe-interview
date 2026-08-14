@@ -102,7 +102,7 @@ class DynamicAdFieldValidator
             }
 
             $option = $field->options->first(
-                fn($option): bool => $option->external_value === (string) $selectedValue,
+                fn ($option): bool => $option->external_value === (string) $selectedValue,
             );
 
             $this->checkParentChoice($field, $option?->parent_external_value, $submittedFields, $errors);
@@ -124,7 +124,6 @@ class DynamicAdFieldValidator
     /**
      * Look through all submitted fields to find a selected parent value.
      */
-
     private function hasSubmittedValue(array $submittedFields, string $expectedValue): bool
     {
         foreach ($submittedFields as $value) {
