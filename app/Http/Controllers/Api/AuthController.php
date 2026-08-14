@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
+use App\Http\Resources\UserResource;
 use App\Models\User;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -25,7 +26,7 @@ class AuthController extends Controller
         $user = User::where('email', $request->validated('email'))->first();
 
         if ($user === null || ! Hash::check($request->validated('password'), $user->password)) {
-            return ApiResponse::error('The email or password is incorrect.', 422);
+            return ApiResponse::error('The email or password is incorrect.', 401);
         }
 
         return ApiResponse::success($this->userWithToken($user), 'Logged in successfully.');
@@ -33,7 +34,7 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        return ApiResponse::success($request->user());
+        return ApiResponse::success(UserResource::make($request->user()));
     }
 
     public function logout(Request $request): JsonResponse
@@ -46,8 +47,10 @@ class AuthController extends Controller
     private function userWithToken(User $user): array
     {
         return [
-            'user' => $user,
-            'token' => $user->createToken('auth-token')->plainTextToken,
+            'user' => UserResource::make($user),
+            'token' => $user->createToken('auth-token', $user->tokenAbilities())->plainTextToken,
+            'token_type' => 'Bearer',
+            'expires_in_minutes' => config('sanctum.expiration'),
         ];
     }
 }

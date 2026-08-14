@@ -6,8 +6,10 @@ use App\Http\Controllers\Api\CategoryController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1/auth')->group(function (): void {
-    Route::post('register', [AuthController::class, 'register']);
-    Route::post('login', [AuthController::class, 'login']);
+    Route::middleware('throttle:auth')->group(function (): void {
+        Route::post('register', [AuthController::class, 'register']);
+        Route::post('login', [AuthController::class, 'login']);
+    });
 
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::get('me', [AuthController::class, 'me']);
@@ -21,6 +23,7 @@ Route::prefix('v1')->group(function (): void {
 });
 
 Route::middleware('auth:sanctum')->prefix('v1')->group(function (): void {
+    Route::get('my-ads', [AdController::class, 'myAds']);
     Route::get('ads', [AdController::class, 'index']);
     Route::post('ads', [AdController::class, 'store']);
     Route::get('ads/{ad}', [AdController::class, 'show']);

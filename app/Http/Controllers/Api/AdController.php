@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreAdRequest;
 use App\Http\Requests\UpdateAdRequest;
+use App\Http\Resources\AdResource;
 use App\Models\Ad;
 use App\Services\AdCreationService;
 use App\Support\ApiResponse;
@@ -19,13 +20,30 @@ class AdController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Ad::with('category', 'fieldValues.categoryField')->latest();
+        $query = Ad::query()->withDetails()->latest();
 
         if (! $request->user()->isAdmin()) {
             $query->where('user_id', $request->user()->id);
         }
 
-        return ApiResponse::success($query->paginate(15), 'Ads loaded successfully.');
+        return ApiResponse::paginated(
+            AdResource::collection($query->paginate($this->perPage($request))),
+            'Ads loaded successfully.',
+        );
+    }
+
+    public function myAds(Request $request): JsonResponse
+    {
+        $ads = Ad::query()
+            ->withDetails()
+            ->where('user_id', $request->user()->id)
+            ->latest()
+            ->paginate($this->perPage($request));
+
+        return ApiResponse::paginated(
+            AdResource::collection($ads),
+            'Your ads loaded successfully.',
+        );
     }
 
     /**
@@ -33,9 +51,13 @@ class AdController extends Controller
      */
     public function store(StoreAdRequest $request, AdCreationService $adCreationService): JsonResponse
     {
-        $ad = $adCreationService->create($request->user(), $request->validated());
+        $ad = $adCreationService->create(
+            $request->user(),
+            $request->validated(),
+            $request->category(),
+        );
 
-        return ApiResponse::created($ad, 'Ad created successfully.');
+        return ApiResponse::created(AdResource::make($ad), 'Ad created successfully.');
     }
 
     /**
@@ -46,7 +68,7 @@ class AdController extends Controller
         Gate::authorize('view', $ad);
 
         return ApiResponse::success(
-            $ad->load('category', 'fieldValues.categoryField'),
+            AdResource::make($ad->loadDetails()),
             'Ad loaded successfully.',
         );
     }
@@ -58,9 +80,9 @@ class AdController extends Controller
     {
         Gate::authorize('update', $ad);
 
-        $ad = $adCreationService->update($ad, $request->validated());
+        $ad = $adCreationService->update($ad, $request->validated(), $request->category());
 
-        return ApiResponse::success($ad, 'Ad updated successfully.');
+        return ApiResponse::success(AdResource::make($ad), 'Ad updated successfully.');
     }
 
     /**
@@ -73,5 +95,14 @@ class AdController extends Controller
         $ad->delete();
 
         return ApiResponse::success(null, 'Ad deleted successfully.');
+    }
+
+    private function perPage(Request $request): int
+    {
+        $validated = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        return (int) ($validated['per_page'] ?? 15);
     }
 }

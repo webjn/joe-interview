@@ -12,6 +12,14 @@
             <directory>tests/Feature</directory>
         </testsuite>
     </testsuites>
+    <!-- Fix (TEST-01): the Redis connection test opens a real socket, so a clean
+         checkout without Redis running failed on a connectivity check instead of
+         on application logic. Run it on demand with the redis group. -->
+    <groups>
+        <exclude>
+            <group>redis</group>
+        </exclude>
+    </groups>
     <source>
         <include>
             <directory>app</directory>
@@ -29,6 +37,9 @@
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
+        <!-- Fix (TEST-01): keep the OLX client off Redis in tests too, so the sync
+             tests no longer depend on a running Redis server. -->
+        <env name="OLX_CACHE_STORE" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>

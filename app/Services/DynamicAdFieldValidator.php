@@ -4,206 +4,205 @@ namespace App\Services;
 
 use App\Models\Category;
 use App\Models\CategoryField;
+use App\Models\CategoryFieldOption;
 use Illuminate\Support\Arr;
-use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class DynamicAdFieldValidator
 {
     /**
-     * Check submitted fields for the selected category.
+     * Build the validation rules for one category's dynamic fields.
      */
-    public function validate(Category $category, array $submittedFields): array
+    public function rules(Category $category): array
     {
-        $categoryFields = $category->fields()
-            ->where('metadata->state', 'active')
-            ->with('options')
-            ->get()
-            ->keyBy('attribute');
+        $rules = [];
 
-        $errors = [];
+        foreach ($category->fields as $field) {
+            $key = $this->errorKey($field);
+            $rules[$key] = $this->rulesForField($field);
 
-        $this->checkUnknownFields($submittedFields, $categoryFields->keys()->all(), $errors);
+            if ($this->isMultipleChoice($field)) {
+                $rules["{$key}.*"] = ['string', Rule::in($this->allowedValues($field))];
+            }
+        }
 
-        foreach ($categoryFields as $field) {
-            $value = Arr::get($submittedFields, $field->attribute);
+        return $rules;
+    }
 
-            if ($value === null) {
-                if ($field->is_required) {
-                    $errors["fields.{$field->attribute}"][] = "The {$field->name} field is required.";
-                }
+    /**
+     * Human-readable names so messages read "The Year field is required."
+     */
+    public function attributes(Category $category): array
+    {
+        $attributes = [];
 
+        foreach ($category->fields as $field) {
+            $attributes[$this->errorKey($field)] = $field->name;
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * Checks that plain rules cannot express: unknown fields, and choices that
+     * depend on a parent choice.
+     */
+    public function validateDependencies(Category $category, array $submittedFields, Validator $validator): void
+    {
+        $allowed = $category->fields->pluck('attribute')->all();
+
+        foreach (array_keys($submittedFields) as $attribute) {
+            if (! in_array($attribute, $allowed, true)) {
+                $validator->errors()->add(
+                    "fields.{$attribute}",
+                    'This field does not belong to the selected category.',
+                );
+            }
+        }
+
+        foreach ($category->fields as $field) {
+            if ($field->type !== 'enum') {
                 continue;
             }
 
-            $this->checkFieldValue($field, $value, $submittedFields, $errors);
-        }
+            $value = Arr::get($submittedFields, $field->attribute);
 
-        if ($errors !== []) {
-            throw ValidationException::withMessages($errors);
-        }
+            if ($value === null) {
+                continue;
+            }
 
-        return Arr::only($submittedFields, $categoryFields->keys()->all());
-    }
-
-    /**
-     * Reject fields that do not belong to the selected category.
-     */
-    private function checkUnknownFields(array $submittedFields, array $allowedAttributes, array &$errors): void
-    {
-        foreach (array_keys($submittedFields) as $attribute) {
-            if (! in_array($attribute, $allowedAttributes, true)) {
-                $errors["fields.{$attribute}"][] = 'This field does not belong to the selected category.';
+            foreach ((array) $value as $selectedValue) {
+                if (is_scalar($selectedValue)) {
+                    $this->checkParentChoice($category, $field, (string) $selectedValue, $submittedFields, $validator);
+                }
             }
         }
     }
 
     /**
-     * Check one field value using the type and options saved from OLX.
+     * It now resolves the field that actually OWNS the parent option and checks
+     * that specific attribute's submitted value, so an unrelated field holding a
+     * lookalike string proves nothing.
      */
-    private function checkFieldValue(CategoryField $field, mixed $value, array $submittedFields, array &$errors): void
+    private function checkParentChoice(
+        Category $category,
+        CategoryField $field,
+        string $selectedValue,
+        array $submittedFields,
+        Validator $validator,
+    ): void {
+        $option = $field->options->firstWhere('external_value', $selectedValue);
+
+        if ($option === null || $option->parent_external_value === null) {
+            return;
+        }
+
+        $parentField = $this->parentFieldFor($category, $field, $option);
+
+        // The synced data does not tell us which field owns this parent value, so
+        // there is nothing to verify against. Skipping beats rejecting an
+        // otherwise valid ad because of a gap in the imported data.
+        if ($parentField === null) {
+            return;
+        }
+
+        $submittedParent = array_map(
+            strval(...),
+            array_filter((array) Arr::get($submittedFields, $parentField->attribute, []), is_scalar(...)),
+        );
+
+        if (in_array($option->parent_external_value, $submittedParent, true)) {
+            return;
+        }
+
+        $validator->errors()->add(
+            $this->errorKey($field),
+            "The selected {$field->name} value does not belong to the selected {$parentField->name}.",
+        );
+    }
+
+    /**
+     * Find the field in this category that owns the parent choice.
+     */
+    private function parentFieldFor(Category $category, CategoryField $field, CategoryFieldOption $option): ?CategoryField
     {
-        match ($field->type) {
-            'enum' => $this->checkChoiceValue($field, $value, $submittedFields, $errors),
-            'integer' => $this->checkIntegerValue($field, $value, $errors),
-            'boolean' => $this->checkBooleanValue($field, $value, $errors),
-            default => $this->checkStringValue($field, $value, $errors),
+        return $category->fields
+            ->first(fn (CategoryField $candidate): bool => $candidate->id !== $field->id
+                && $candidate->options->contains('external_value', $option->parent_external_value));
+    }
+
+    /**
+     * Turn one stored field definition into Laravel validation rules.
+     */
+    private function rulesForField(CategoryField $field): array
+    {
+        $base = [$field->is_required ? 'required' : 'nullable'];
+        $metadata = $field->metadata ?? [];
+
+        return match ($field->type) {
+            'enum' => $this->isMultipleChoice($field)
+                ? [...$base, 'array']
+                : [...$base, 'string', Rule::in($this->allowedValues($field))],
+
+            'integer' => [
+                ...$base,
+                'integer',
+                ...$this->boundRules($metadata, 'minValue', 'maxValue'),
+            ],
+
+            // Fix: OLX returns `float` for fields such as price. The old default
+            // branch treated any unrecognised type as text, so a legitimate
+            // decimal would have been rejected with "must be text".
+            'float' => [
+                ...$base,
+                'numeric',
+                ...$this->boundRules($metadata, 'minValue', 'maxValue'),
+            ],
+
+            'boolean' => [...$base, 'boolean'],
+
+            default => [
+                ...$base,
+                'string',
+                ...$this->boundRules($metadata, 'minLength', 'maxLength'),
+            ],
         };
     }
 
     /**
-     * Check that a selected choice exists for this field.
+     * Translate the optional limits OLX sends into min/max rules.
      */
-    private function checkChoiceValue(CategoryField $field, mixed $value, array $submittedFields, array &$errors): void
+    private function boundRules(array $metadata, string $minKey, string $maxKey): array
     {
-        $key = "fields.{$field->attribute}";
-        $filterType = $field->metadata['filterType'] ?? 'single_choice';
-        $isMultipleChoice = $filterType === 'multiple_choice';
+        $rules = [];
 
-        if ($isMultipleChoice && ! is_array($value)) {
-            $errors[$key][] = "The {$field->name} field must be a list of choices.";
-
-            return;
+        if (($min = Arr::get($metadata, $minKey)) !== null) {
+            $rules[] = "min:{$min}";
         }
 
-        if (! $isMultipleChoice && is_array($value)) {
-            $errors[$key][] = "The {$field->name} field must have one choice.";
-
-            return;
+        if (($max = Arr::get($metadata, $maxKey)) !== null) {
+            $rules[] = "max:{$max}";
         }
 
-        $values = $isMultipleChoice ? $value : [$value];
-        $allowedValues = $field->options->pluck('external_value')->map(strval(...))->all();
-
-        foreach ($values as $selectedValue) {
-            if (! in_array((string) $selectedValue, $allowedValues, true)) {
-                $errors[$key][] = "The selected {$field->name} value is not allowed.";
-
-                continue;
-            }
-
-            $option = $field->options->first(
-                fn ($option): bool => $option->external_value === (string) $selectedValue,
-            );
-
-            $this->checkParentChoice($field, $option?->parent_external_value, $submittedFields, $errors);
-        }
+        return $rules;
     }
 
     /**
-     * Check that a child choice is sent with the parent choice it belongs to.
+     * The choice values a client is allowed to submit for this field.
      */
-    private function checkParentChoice(CategoryField $field, ?string $parentValue, array $submittedFields, array &$errors): void
+    private function allowedValues(CategoryField $field): array
     {
-        if ($parentValue === null || $this->hasSubmittedValue($submittedFields, $parentValue)) {
-            return;
-        }
-
-        $errors["fields.{$field->attribute}"][] = "The selected {$field->name} value does not belong to the selected parent choice.";
+        return $field->options->pluck('external_value')->map(strval(...))->all();
     }
 
-    /**
-     * Look through all submitted fields to find a selected parent value.
-     */
-    private function hasSubmittedValue(array $submittedFields, string $expectedValue): bool
+    private function isMultipleChoice(CategoryField $field): bool
     {
-        foreach ($submittedFields as $value) {
-            foreach (is_array($value) ? $value : [$value] as $selectedValue) {
-                if ((string) $selectedValue === $expectedValue) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return ($field->metadata['filterType'] ?? 'single_choice') === 'multiple_choice';
     }
 
-    /**
-     * Check an integer and the optional minimum and maximum sent by OLX.
-     */
-
-    private function checkIntegerValue(CategoryField $field, mixed $value, array &$errors): void
+    private function errorKey(CategoryField $field): string
     {
-        $key = "fields.{$field->attribute}";
-
-        if (filter_var($value, FILTER_VALIDATE_INT) === false) {
-            $errors[$key][] = "The {$field->name} field must be a whole number.";
-
-            return;
-        }
-
-        $this->checkNumberLimits($field, (int) $value, $errors);
-    }
-
-    /**
-     * Check a true or false value.
-     */
-    private function checkBooleanValue(CategoryField $field, mixed $value, array &$errors): void
-    {
-        if (! is_bool($value) && ! in_array($value, [0, 1, '0', '1'], true)) {
-            $errors["fields.{$field->attribute}"][] = "The {$field->name} field must be true or false.";
-        }
-    }
-
-    /**
-     * Check a text value and the optional length limits sent by OLX.
-     */
-    private function checkStringValue(CategoryField $field, mixed $value, array &$errors): void
-    {
-        $key = "fields.{$field->attribute}";
-
-        if (! is_string($value)) {
-            $errors[$key][] = "The {$field->name} field must be text.";
-
-            return;
-        }
-
-        $minLength = $field->metadata['minLength'] ?? null;
-        $maxLength = $field->metadata['maxLength'] ?? null;
-
-        if ($minLength !== null && mb_strlen($value) < $minLength) {
-            $errors[$key][] = "The {$field->name} field is too short.";
-        }
-
-        if ($maxLength !== null && mb_strlen($value) > $maxLength) {
-            $errors[$key][] = "The {$field->name} field is too long.";
-        }
-    }
-
-    /**
-     * Check optional number limits stored in the field metadata.
-     */
-    private function checkNumberLimits(CategoryField $field, int $value, array &$errors): void
-    {
-        $key = "fields.{$field->attribute}";
-        $minValue = $field->metadata['minValue'] ?? null;
-        $maxValue = $field->metadata['maxValue'] ?? null;
-
-        if ($minValue !== null && $value < $minValue) {
-            $errors[$key][] = "The {$field->name} field must be at least {$minValue}.";
-        }
-
-        if ($maxValue !== null && $value > $maxValue) {
-            $errors[$key][] = "The {$field->name} field must not be more than {$maxValue}.";
-        }
+        return "fields.{$field->attribute}";
     }
 }

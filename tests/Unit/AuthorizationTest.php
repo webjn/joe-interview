@@ -17,16 +17,23 @@ class AuthorizationTest extends TestCase
      */
     public function test_ad_policy_allows_owner_or_admin(): void
     {
-        $owner = (new User(['role' => 'user']))->forceFill(['id' => 1]);
-        $otherUser = (new User(['role' => 'user']))->forceFill(['id' => 2]);
-        $admin = (new User(['role' => 'admin']))->forceFill(['id' => 3]);
+        // Fix (MED-03): role is set with forceFill now that it is not fillable.
+        $owner = (new User)->forceFill(['id' => 1, 'role' => 'user']);
+        $otherUser = (new User)->forceFill(['id' => 2, 'role' => 'user']);
+        $admin = (new User)->forceFill(['id' => 3, 'role' => 'admin']);
         $ad = new Ad(['user_id' => 1]);
         $policy = new AdPolicy;
 
         $this->assertTrue($policy->view($owner, $ad));
-        $this->assertTrue($policy->update($admin, $ad));
-        $this->assertTrue($policy->delete($admin, $ad));
         $this->assertFalse($policy->update($otherUser, $ad));
+
+        // Fix (DRY-05): admin access moved out of the three duplicated method
+        // bodies into a before() hook. Gate runs before() ahead of the ability,
+        // so the admin grant is asserted there rather than on update()/delete(),
+        // which now answer the ownership question only.
+        $this->assertTrue($policy->before($admin));
+        $this->assertNull($policy->before($owner));
+        $this->assertFalse($policy->update($admin, $ad));
     }
 
     /**
@@ -35,7 +42,7 @@ class AuthorizationTest extends TestCase
     public function test_admin_middleware_blocks_a_normal_user(): void
     {
         $request = Request::create('/test');
-        $request->setUserResolver(fn (): User => new User(['role' => 'user']));
+        $request->setUserResolver(fn (): User => (new User)->forceFill(['role' => 'user']));
 
         $this->expectException(HttpException::class);
 

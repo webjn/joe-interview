@@ -15,14 +15,25 @@ class OlxCategorySyncTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config()->set('olx.cache_store', 'array');
+
+        // Fix (MED-01): the old fakes were keyed to one-category-per-request URLs.
+        // Once the client started batching, nothing matched and Laravel sent the
+        // requests for real — the suite was quietly calling the live OLX API and
+        // asserting against production data. This makes a stray request fail loudly.
+        Http::preventStrayRequests();
+        Http::fake($this->olxResponses());
+    }
+
     /**
      * Check that the sync saves a category, its field, and nested choices.
      */
     public function test_sync_saves_categories_fields_and_nested_choices(): void
     {
-        config()->set('olx.cache_store', 'array');
-        Http::fake($this->olxResponses());
-
         app(OlxCategorySyncService::class)->sync();
 
         $category = Category::where('external_id', '23')->firstOrFail();
@@ -46,13 +57,45 @@ class OlxCategorySyncTest extends TestCase
     }
 
     /**
+     * Fix (MED-10): the response carries a second top-level key,
+     * `common_category_fields`, holding fields that apply to every category. Only
+     * the numeric key was read, so those were silently dropped on every sync.
+     */
+    public function test_sync_imports_the_shared_common_category_fields(): void
+    {
+        app(OlxCategorySyncService::class)->sync();
+
+        foreach (['23', '129'] as $externalId) {
+            $category = Category::where('external_id', $externalId)->firstOrFail();
+
+            $this->assertDatabaseHas('category_fields', [
+                'category_id' => $category->id,
+                'attribute' => 'price',
+            ]);
+        }
+    }
+
+    /**
+     * Fix (MED-01): one request per category became one batched request for all
+     * of them — 6 instead of 135 against the real tree.
+     */
+    public function test_category_fields_are_fetched_in_one_batched_request(): void
+    {
+        app(OlxCategorySyncService::class)->sync();
+
+        // One call for the category tree, one batched call for every category's
+        // fields, rather than one call per category.
+        Http::assertSentCount(2);
+
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), 'categoryFields')
+            && str_contains(urldecode($request->url()), 'categoryExternalIDs=129,23'));
+    }
+
+    /**
      * Check that a second sync updates the same rows instead of adding copies.
      */
     public function test_sync_updates_existing_rows_without_creating_duplicates(): void
     {
-        config()->set('olx.cache_store', 'array');
-        Http::fake($this->olxResponses());
-
         $service = app(OlxCategorySyncService::class);
         $service->sync();
 
@@ -63,12 +106,13 @@ class OlxCategorySyncTest extends TestCase
         $this->assertSame(0, $summary['categories']['created']);
         $this->assertSame(2, $summary['categories']['updated']);
         $this->assertSame(0, $summary['fields']['created']);
-        $this->assertSame(1, $summary['fields']['updated']);
+        // `make` on category 23, plus the shared `price` field on both categories.
+        $this->assertSame(3, $summary['fields']['updated']);
         $this->assertSame(0, $summary['options']['created']);
         $this->assertSame(2, $summary['options']['updated']);
         $this->assertDatabaseHas('category_field_options', ['external_value' => '26', 'label' => 'Honda']);
         $this->assertSame(2, Category::count());
-        $this->assertSame(1, CategoryField::count());
+        $this->assertSame(3, CategoryField::count());
         $this->assertSame(2, CategoryFieldOption::count());
     }
 
@@ -77,9 +121,6 @@ class OlxCategorySyncTest extends TestCase
      */
     public function test_command_prints_the_sync_summary(): void
     {
-        config()->set('olx.cache_store', 'array');
-        Http::fake($this->olxResponses());
-
         $this->artisan('olx:sync-categories')
             ->expectsOutput('Starting OLX category sync...')
             ->expectsOutput('OLX category sync finished.')
@@ -91,14 +132,12 @@ class OlxCategorySyncTest extends TestCase
      */
     public function test_command_fetches_fresh_data_instead_of_using_old_cache(): void
     {
-        config()->set('olx.cache_store', 'array');
         Cache::store('array')->put('olx:categories', [], now()->addHours(3));
-        Http::fake($this->olxResponses());
 
         $this->artisan('olx:sync-categories')->assertSuccessful();
 
         $this->assertDatabaseHas('categories', ['external_id' => '129']);
-        Http::assertSentCount(3);
+        Http::assertSentCount(2);
     }
 
     /**
@@ -124,8 +163,9 @@ class OlxCategorySyncTest extends TestCase
                     ],
                 ],
             ]),
-            '*/categoryFields?categoryExternalIDs=129' => Http::response(['129' => ['flatFields' => []]]),
-            '*/categoryFields?categoryExternalIDs=23' => Http::response([
+            // Fix (MED-01): matches the batched request the client now sends.
+            '*/categoryFields*' => Http::response([
+                '129' => ['flatFields' => []],
                 '23' => [
                     'flatFields' => [
                         [
@@ -136,6 +176,7 @@ class OlxCategorySyncTest extends TestCase
                             'filterType' => 'single_choice',
                             'isMandatory' => true,
                             'groupIndex' => 1,
+                            'state' => 'active',
                             'choices' => [
                                 [
                                     'value' => '26',
@@ -146,6 +187,20 @@ class OlxCategorySyncTest extends TestCase
                                     ],
                                 ],
                             ],
+                        ],
+                    ],
+                ],
+                // Fix (MED-10): the shared block the sync used to ignore.
+                'common_category_fields' => [
+                    'flatFields' => [
+                        [
+                            'id' => 900,
+                            'attribute' => 'price',
+                            'name' => 'Price',
+                            'valueType' => 'float',
+                            'isMandatory' => false,
+                            'state' => 'active',
+                            'choices' => [],
                         ],
                     ],
                 ],

@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\CategoryFieldResource;
+use App\Http\Resources\CategoryResource;
 use App\Models\Category;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -15,13 +17,11 @@ class CategoryController extends Controller
      */
     public function index(): JsonResponse
     {
-        $categories = Category::query()
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
+        // Fix (DRY-02): the is_active filter now comes from a scope on the model.
+        $categories = Category::query()->active()->orderBy('name')->get();
 
         return ApiResponse::success(
-            $this->makeCategoryTree($categories),
+            CategoryResource::collection($this->attachChildren($categories)),
             'Categories loaded successfully.',
         );
     }
@@ -32,32 +32,29 @@ class CategoryController extends Controller
     public function fields(Category $category): JsonResponse
     {
         $fields = $category->fields()
-            ->where('metadata->state', 'active')
+            ->active()
             ->with(['options' => fn ($query) => $query->orderBy('sort_order')->orderBy('label')])
             ->orderBy('section')
             ->orderBy('name')
             ->get();
 
-        return ApiResponse::success($fields, 'Category fields loaded successfully.');
+        return ApiResponse::success(
+            CategoryFieldResource::collection($fields),
+            'Category fields loaded successfully.',
+        );
     }
 
     /**
-     * Build nested children by matching each category parent external ID.
+     * Recursively attach children to their parent.
      */
-    private function makeCategoryTree(Collection $categories, ?string $parentExternalId = null): array
+    private function attachChildren(Collection $categories, ?string $parentExternalId = null): Collection
     {
         return $categories
             ->where('parent_external_id', $parentExternalId)
-            ->map(function (Category $category) use ($categories): array {
-                return [
-                    'id' => $category->id,
-                    'external_id' => $category->external_id,
-                    'name' => $category->name,
-                    'slug' => $category->slug,
-                    'children' => $this->makeCategoryTree($categories, $category->external_id),
-                ];
-            })
-            ->values()
-            ->all();
+            ->each(fn (Category $category) => $category->setRelation(
+                'children',
+                $this->attachChildren($categories, $category->external_id),
+            ))
+            ->values();
     }
 }

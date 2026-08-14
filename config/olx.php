@@ -7,4 +7,8 @@ return [
     'cache_store' => env('OLX_CACHE_STORE', 'redis'),
 
     'cache_hours' => 3,
+
+    'connect_timeout' => (int) env('OLX_CONNECT_TIMEOUT', 5),
+
+    'timeout' => (int) env('OLX_TIMEOUT', 20),
 ];
