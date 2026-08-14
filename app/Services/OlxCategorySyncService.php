@@ -13,7 +13,7 @@ class OlxCategorySyncService
     public function __construct(private OlxApiClient $olx) {}
 
     /**
-     * CALL OLX categories and fields, then save new records or update old ones.
+     * Call OLX for categories and fields, then save new records or update old ones.
      */
     public function sync(?callable $progress = null, bool $refreshCache = false): array
     {
@@ -28,22 +28,24 @@ class OlxCategorySyncService
         }
 
         $categories = $this->flattenCategories($this->olx->categories());
+        $externalIds = array_map(fn (array $category): string => (string) $category['external_id'], $categories);
+
+        if ($refreshCache) {
+            foreach ($externalIds as $externalId) {
+                $this->olx->forgetCategoryFields($externalId);
+            }
+        }
+        $this->report($progress, 'Downloading category fields from OLX...');
+        $fieldsByCategory = $this->olx->categoryFieldsForMany($externalIds);
 
         foreach ($categories as $categoryData) {
             $category = $this->saveCategory($categoryData, $summary);
-            if ($progress !== null) {
-                $progress("Syncing fields for {$category->name} ({$category->external_id})");
-            }
 
-            DB::transaction(function () use ($category, &$summary, $refreshCache): void {
-                if ($refreshCache) {
-                    $this->olx->forgetCategoryFields($category->external_id);
-                }
+            $this->report($progress, "Syncing fields for {$category->name} ({$category->external_id})");
 
-                $fieldResponse = $this->olx->categoryFields($category->external_id);
-                $fields = data_get($fieldResponse, "{$category->external_id}.flatFields", []);
-
-                foreach ($fields as $fieldData) {
+            // The transaction now wraps database work only.
+            DB::transaction(function () use ($category, $fieldsByCategory, &$summary): void {
+                foreach ($fieldsByCategory[$category->external_id] ?? [] as $fieldData) {
                     $field = $this->saveField($category, $fieldData, $summary);
                     $this->saveChoices($field, $fieldData['choices'] ?? [], null, $summary);
                 }
@@ -54,7 +56,17 @@ class OlxCategorySyncService
     }
 
     /**
-     * Get nested category tree into a simple list with  parent externaL ID.
+     * Send a progress line to the caller when one is listening.
+     */
+    private function report(?callable $progress, string $message): void
+    {
+        if ($progress !== null) {
+            $progress($message);
+        }
+    }
+
+    /**
+     * Flatten the nested category tree into a list that keeps the parent external ID.
      */
     private function flattenCategories(array $categories, ?string $parentExternalId = null): array
     {
@@ -67,7 +79,7 @@ class OlxCategorySyncService
             $flatCategories = [
                 ...$flatCategories,
                 // If any category has children, flatten them too and keep the parent external ID.
-                ...$this->flattenCategories($category['children'] ?? [], $category['external_id']),
+                ...$this->flattenCategories($category['children'] ?? [], (string) $category['external_id']),
             ];
         }
 

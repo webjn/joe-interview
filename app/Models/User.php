@@ -11,7 +11,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
-#[Fillable(['name', 'email', 'role', 'password'])]
+#[Fillable(['name', 'email', 'password'])]
 #[Hidden(['password', 'remember_token'])]
 
 class User extends Authenticatable
@@ -27,6 +27,13 @@ class User extends Authenticatable
     public function isAdmin(): bool
     {
         return $this->role === 'admin';
+    }
+
+    public function tokenAbilities(): array
+    {
+        return $this->isAdmin()
+            ? ['ads:read', 'ads:write', 'ads:manage-any']
+            : ['ads:read', 'ads:write'];
     }
 
     protected function casts(): array

@@ -10,19 +10,11 @@ use Illuminate\Support\Facades\DB;
 class AdCreationService
 {
     /**
-     * Use the field validator before an ad is saved.
+     * Create a new ad and its category field values.
      */
-    public function __construct(private DynamicAdFieldValidator $fieldValidator) {}
-
-    /**
-     * Validate category fields, create the ad, and save its extra values.
-     */
-    public function create(User $user, array $data): Ad
+    public function create(User $user, array $data, Category $category): Ad
     {
-        $category = Category::with('fields')->findOrFail($data['category_id']);
-        $fields = $this->fieldValidator->validate($category, $data['fields']);
-
-        return DB::transaction(function () use ($user, $category, $data, $fields): Ad {
+        return DB::transaction(function () use ($user, $category, $data): Ad {
             $ad = Ad::create([
                 'user_id' => $user->id,
                 'category_id' => $category->id,
@@ -31,46 +23,57 @@ class AdCreationService
                 'price' => $data['price'] ?? null,
             ]);
 
-            foreach ($fields as $attribute => $value) {
-                $field = $category->fields->firstWhere('attribute', $attribute);
+            $this->syncFieldValues($ad, $category, $data['fields'] ?? []);
 
-                $ad->fieldValues()->create([
-                    'category_field_id' => $field->id,
-                    'value' => $value,
-                ]);
-            }
-
-            return $ad->load('category', 'fieldValues.categoryField');
+            return $ad->loadDetails();
         });
     }
 
     /**
-     * Update the normal ad details and replace its category field values.
+     * Update the normal ad details and its category field values.
      */
-    public function update(Ad $ad, array $data): Ad
+    public function update(Ad $ad, array $data, Category $category): Ad
     {
-        $category = $ad->category()->with('fields')->firstOrFail();
-        $fields = $this->fieldValidator->validate($category, $data['fields']);
-
-        return DB::transaction(function () use ($ad, $data, $category, $fields): Ad {
+        return DB::transaction(function () use ($ad, $data, $category): Ad {
             $ad->update([
                 'title' => $data['title'],
                 'description' => $data['description'],
                 'price' => $data['price'] ?? null,
             ]);
 
-            $ad->fieldValues()->delete();
+            $this->syncFieldValues($ad, $category, $data['fields'] ?? []);
 
-            foreach ($fields as $attribute => $value) {
-                $field = $category->fields->firstWhere('attribute', $attribute);
+            return $ad->fresh()->loadDetails();
+        });
+    }
 
-                $ad->fieldValues()->create([
-                    'category_field_id' => $field->id,
-                    'value' => $value,
-                ]);
+    /**
+     * Sync the ad's category field values with the given data.
+     * Creates new values, updates existing ones, and deletes any that are no longer present.
+     */
+    private function syncFieldValues(Ad $ad, Category $category, array $fields): void
+    {
+        $keptFieldIds = [];
+
+        foreach ($fields as $attribute => $value) {
+            $field = $category->fields->firstWhere('attribute', $attribute);
+
+            // Unknown attributes are rejected during validation, so this only
+            // guards against a category being re-synced mid-request.
+            if ($field === null) {
+                continue;
             }
 
-            return $ad->fresh()->load('category', 'fieldValues.categoryField');
-        });
+            $ad->fieldValues()->updateOrCreate(
+                ['category_field_id' => $field->id],
+                ['value' => $value],
+            );
+
+            $keptFieldIds[] = $field->id;
+        }
+
+        $ad->fieldValues()
+            ->whereNotIn('category_field_id', $keptFieldIds)
+            ->delete();
     }
 }

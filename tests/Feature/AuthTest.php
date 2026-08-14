@@ -60,8 +60,46 @@ class AuthTest extends TestCase
             'email' => $user->email,
             'password' => 'wrong-password',
         ])
-            ->assertUnprocessable()
-            ->assertJsonPath('success', false);
+            // Fix (MED-02): was 422. The assessment asks for 401/403 on
+            // authentication errors, and the credentials were well-formed.
+            ->assertStatus(401)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('type', 'error');
+    }
+
+    /**
+     * Fix (HIGH-02): login had no rate limiting at all, which made it an
+     * unmetered password oracle. The auth bucket allows 5 attempts per minute.
+     */
+    public function test_login_attempts_are_rate_limited(): void
+    {
+        $user = User::factory()->create(['password' => 'password123']);
+
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->postJson('/api/v1/auth/login', [
+                'email' => $user->email,
+                'password' => 'wrong-password',
+            ])->assertStatus(401);
+        }
+
+        $this->postJson('/api/v1/auth/login', [
+            'email' => $user->email,
+            'password' => 'wrong-password',
+        ])->assertStatus(429)->assertJsonPath('success', false);
+    }
+
+    /**
+     * Fix (HIGH-03): an unauthenticated request used to return Laravel's bare
+     * {"message": "Unauthenticated."} while every success used the ApiResponse
+     * envelope. Both shapes now match.
+     */
+    public function test_unauthenticated_errors_use_the_standard_envelope(): void
+    {
+        $this->getJson('/api/v1/auth/me')
+            ->assertUnauthorized()
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('type', 'error')
+            ->assertJsonStructure(['success', 'type', 'message', 'data']);
     }
 
     /**
