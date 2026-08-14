@@ -7,7 +7,9 @@ use Illuminate\Validation\Rule;
 
 class StoreAdRequest extends FormRequest
 {
-
+    /**
+     * Only a logged-in user can create an ad.
+     */
     public function authorize(): bool
     {
         return $this->user() !== null;
